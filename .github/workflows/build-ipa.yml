@@ -1,0 +1,90 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip sources
+        run: unzip -o mazda-control-source.zip
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Generate app icons
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 - <<'PYEOF'
+          import json, os
+          from PIL import Image, ImageDraw
+          icon_dir = "MazdaControl/Assets.xcassets/AppIcon.appiconset"
+          os.makedirs(icon_dir, exist_ok=True)
+          def draw_icon(size):
+              s = size * 4
+              img = Image.new("RGB", (s, s), (13, 16, 22))
+              d = ImageDraw.Draw(img)
+              cx = cy = s / 2
+              r = s * 0.30
+              w = max(4, int(s * 0.055))
+              bbox = [cx - r, cy - r + s * 0.04, cx + r, cy + r + s * 0.04]
+              d.arc(bbox, start=-55, end=235, fill=(168, 24, 38), width=w)
+              d.line([cx, cy - r - s * 0.06, cx, cy - s * 0.02], fill=(214, 40, 57), width=w)
+              return img.resize((size, size), Image.LANCZOS)
+          with open(os.path.join(icon_dir, "Contents.json")) as f:
+              contents = json.load(f)
+          done = set()
+          for item in contents["images"]:
+              fn = item.get("filename")
+              if not fn or fn in done:
+                  continue
+              done.add(fn)
+              px = int(round(float(item["size"].split("x")[0]) * float(item["scale"].rstrip("x"))))
+              draw_icon(px).save(os.path.join(icon_dir, fn))
+              print("generated", fn, px)
+          PYEOF
+          ls -la MazdaControl/Assets.xcassets/AppIcon.appiconset/
+
+      - name: Build app (unsigned)
+        run: |
+          xcodebuild -project MazdaControl.xcodeproj \
+            -scheme MazdaControl \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/MazdaControl.app"
+          ls -la "$APP_PATH"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r MazdaControl-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MazdaControl-unsigned-ipa
+          path: MazdaControl-unsigned.ipa
+
+      - name: Publish IPA to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v0.1.0-build${{ github.run_number }}"
+          gh release create "$TAG" MazdaControl-unsigned.ipa \
+            --repo "${{ github.repository }}" \
+            --title "控车 v0.1.0 模拟版 (build ${{ github.run_number }})" \
+            --notes "未签名 IPA，模拟数据版：界面与回执均为演示，不会真的控制车辆。自签后安装。"
