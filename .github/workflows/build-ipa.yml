@@ -29,6 +29,10 @@ jobs:
           from PIL import Image, ImageDraw
           icon_dir = "MazdaControl/Assets.xcassets/AppIcon.appiconset"
           os.makedirs(icon_dir, exist_ok=True)
+          master_path = os.path.join(icon_dir, "icon-1024.png")
+          master = Image.open(master_path).convert("RGB") if os.path.exists(master_path) else None
+          if master is not None and master.size != (1024, 1024):
+              master = master.resize((1024, 1024), Image.LANCZOS)
           def draw_icon(size):
               s = size * 4
               img = Image.new("RGB", (s, s), (13, 16, 22))
@@ -49,8 +53,15 @@ jobs:
                   continue
               done.add(fn)
               px = int(round(float(item["size"].split("x")[0]) * float(item["scale"].rstrip("x"))))
-              draw_icon(px).save(os.path.join(icon_dir, fn))
-              print("generated", fn, px)
+              if fn == "icon-1024.png" and master is not None:
+                  master.save(os.path.join(icon_dir, fn))
+                  print("kept master", fn, px)
+              elif master is not None:
+                  master.resize((px, px), Image.LANCZOS).save(os.path.join(icon_dir, fn))
+                  print("scaled from master", fn, px)
+              else:
+                  draw_icon(px).save(os.path.join(icon_dir, fn))
+                  print("generated default", fn, px)
           PYEOF
           ls -la MazdaControl/Assets.xcassets/AppIcon.appiconset/
 
@@ -83,8 +94,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.1.0-build${{ github.run_number }}"
+          TAG="v0.3.0-build${{ github.run_number }}"
           gh release create "$TAG" MazdaControl-unsigned.ipa \
             --repo "${{ github.repository }}" \
-            --title "控车 v0.1.0 模拟版 (build ${{ github.run_number }})" \
+            --title "ZoomCar v0.3.0 模拟版 (build ${{ github.run_number }})" \
             --notes "未签名 IPA，模拟数据版：界面与回执均为演示，不会真的控制车辆。自签后安装。"
